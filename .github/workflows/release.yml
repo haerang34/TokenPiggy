@@ -1,0 +1,56 @@
+name: Build and package
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "12.0"
+      RUSTUP_TOOLCHAIN: stable
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
+      - name: Check formatting
+        run: cargo +stable fmt --all --check
+      - name: Lint workspace
+        run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test workspace
+        run: cargo +stable test --locked --workspace
+      - name: Package macOS universal app
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          packaging/macos/bundle.sh --universal
+          ditto -c -k --keepParent target/TokenPig.app target/TokenPig-macOS-universal.zip
+      - name: Package Windows x64 app
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          rustup target add --toolchain stable x86_64-pc-windows-msvc
+          ./packaging/windows/zip.ps1
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'macOS'
+        with:
+          name: TokenPig-macOS-universal
+          path: target/TokenPig-macOS-universal.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: TokenPig-Windows-x64
+          path: target/TokenPig-Windows-x64.zip
+          if-no-files-found: error

@@ -1,0 +1,10 @@
+[package]
+name = "icongen"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+image.workspace = true
+ico = "0.4"
+icns = { version = "0.5", default-features = false, features = ["pngio"] }

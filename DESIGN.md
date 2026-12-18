@@ -1,7 +1,11 @@
-# TokenCat — 설계 문서
+# TokenPig — 설계 문서
 
-RunCat처럼 메뉴바(macOS)/시스템 트레이(Windows)에서 고양이가 달리는 앱.
-고양이 속도 = **최근 LLM 토큰 사용 속도**. 클릭하면 Claude / ChatGPT(OpenAI) / Gemini 사용량 상세가 메뉴로 보인다.
+메뉴바(macOS)/시스템 트레이(Windows)에서 **돼지저금통 돼지**가 달리는 앱.
+- 달리는 속도 = **최근 LLM 토큰 사용 속도**
+- 몸집 = **남은 양**. 토큰을 쓸수록 돼지가 홀쭉해지고, 한도가 리셋되거나 자정이 지나면 다시 통통해진다 (§3.0)
+- 클릭하면 Claude / ChatGPT(OpenAI) / Gemini 사용량 상세가 메뉴로 보인다.
+
+> 이름 변경: 초기 이름 TokenCat → **TokenPig** (같은 이름의 기존 프로젝트가 있음). crates.io/GitHub에 `tokenpig` 없음 확인(2026-12-18). 달리기 방식은 RunCat에서 착안.
 
 - 언어: Rust (stable, edition 2021)
 - 대상: macOS 12+ (Apple Silicon/Intel), Windows 10/11 (x64)
@@ -83,25 +87,26 @@ Gemini API 키 사용량은 공개 usage API가 없음(Cloud Monitoring 필요) 
 ### 2.1 Cargo 워크스페이스
 
 ```
-tokencat/
+./
 ├── Cargo.toml                 # [workspace]
 ├── crates/
-│   ├── tokencat-core/         # 순수 로직, UI 의존성 없음, 테스트 대부분 여기
+│   ├── tokenpig-core/         # 순수 로직, UI 의존성 없음, 테스트 대부분 여기
 │   │   ├── src/model.rs       # UsageEvent, ProviderId, Snapshot, RateLimit
 │   │   ├── src/provider.rs    # Provider 트레이트
 │   │   ├── src/providers/     # claude_code.rs codex.rs gemini_cli.rs anthropic_api.rs openai_api.rs claude_plan.rs
 │   │   ├── src/tail.rs        # 증분 파일 리더 (파일별 offset/inode 추적)
 │   │   ├── src/store.rs       # 메모리 이벤트 저장 + 집계 + 디스크 캐시
+│   │   ├── src/fullness.rs    # 소진율, 몸집 단계, 한도/예산 기준
 │   │   ├── src/pricing.rs     # 모델별 단가 테이블 (비용 추정)
 │   │   ├── src/config.rs      # config.toml 로드/저장
 │   │   ├── src/secrets.rs     # keyring 래퍼
 │   │   └── tests/fixtures/    # 각 provider 샘플 로그
-│   └── tokencat-app/          # 트레이 UI 바이너리 (bin name: tokencat)
+│   └── tokenpig-app/          # 트레이 UI 바이너리 (bin name: tokenpig)
 │       ├── src/main.rs
 │       ├── src/tray.rs        # 아이콘/메뉴 구성
 │       ├── src/animator.rs    # 프레임 타이밍
 │       ├── src/icons.rs       # include_bytes! 로 PNG 프레임 로드
-│       ├── src/cli.rs         # `tokencat auth set openai` 등 서브커맨드
+│       ├── src/cli.rs         # `tokenpig auth set openai` 등 서브커맨드
 │       ├── build.rs           # Windows: exe 아이콘/manifest 임베드
 │       └── assets/
 ├── tools/icongen/             # 픽셀아트 프레임 생성기 (Rust bin, 결정적 출력)
@@ -112,7 +117,7 @@ tokencat/
 └── .github/workflows/release.yml  # macOS universal + Windows x64 빌드
 ```
 
-### 2.2 핵심 타입 (`tokencat-core`)
+### 2.2 핵심 타입 (`tokenpig-core`)
 
 ```rust
 pub enum ProviderId { ClaudeCode, Codex, GeminiCli, AnthropicApi, OpenAiApi, ClaudePlan }
@@ -140,9 +145,10 @@ pub trait Provider: Send {
 pub struct PollResult { pub events: Vec<UsageEvent>, pub limits: Vec<RateLimit>, pub api_cost_usd: Option<CostBuckets> }
 
 pub struct Snapshot {                 // UI로 보내는 불변 스냅샷
-    pub rate_tokens_per_min: f64,     // 최근 5분 이동평균 → 고양이 속도
+    pub rate_tokens_per_min: f64,     // 최근 5분 이동평균 → 돼지 속도
     pub today: Totals, pub last_7d: Totals, pub this_month: Totals,
     pub by_vendor: Vec<VendorSummary>,   // 각 vendor: today/month 토큰, 비용, 상위 모델 3개, limits, 상태
+    pub fullness: Fullness,            // 소진율, 몸집 단계, 기준 (§3.0)
     pub updated_at: DateTime<Utc>,
 }
 ```
@@ -167,14 +173,16 @@ worker thread: tokio multi-thread runtime
      └─ Store task: 이벤트 집계 → 1초 debounce 후 Snapshot 생성 → proxy.send_event
 ```
 - 애니메이션: 메인 루프에서 `ControlFlow::WaitUntil(next_frame_at)`. 프레임 간격
-  `interval_ms = clamp(200 / (1 + log2(1 + rate/1000)), 40, 200)`; rate == 0(5분간 사용 없음)이면 고양이는 **앉아 있는 정지 프레임**(sleep 프레임)으로 바꾸고 타이머 중지(CPU 0%).
+  `interval_ms = clamp(300 / (1 + log2(1 + rate/1000)), 80, 300)`; rate == 0(5분간 사용 없음)이면 단계별 **정지 프레임**으로 바꾸고 타이머를 중지한다 (§3.0).
 - 의존성: `tray-icon`, `muda`(tray-icon 재노출), `tao`, `tokio`, `reqwest`(rustls, json), `serde`/`serde_json`, `toml`, `chrono`, `glob`, `dirs`, `keyring`, `image`(PNG 디코드), `tracing` + `tracing-appender`(파일 로그), `anyhow`/`thiserror`, `async-trait`, `opener`(설정 파일 열기), `auto-launch`(로그인 시 실행), Windows `embed-resource` 또는 `winresource`.
 
 ### 2.5 설정 (`config.toml`)
-위치: `dirs::config_dir()/tokencat/config.toml` (mac: `~/Library/Application Support/tokencat/`, win: `%APPDATA%\tokencat\`). 없으면 기본값으로 생성.
+위치: `dirs::config_dir()/tokenpig/config.toml` (mac: `~/Library/Application Support/tokenpig/`, win: `%APPDATA%\tokenpig\`). 없으면 기본값으로 생성.
 ```toml
-display = "rate"        # 메뉴바 텍스트: "rate"(12.3k/m) | "today_tokens" | "today_cost" | "none"
+display = "rate"        # 메뉴바 텍스트: "rate"(12.3k/m) | "today_tokens" | "today_cost" | "remaining" | "none"
 count_cache_reads = false
+fullness_source = "auto"
+daily_budget_tokens = 2000000
 lookback_days = 30
 launch_at_login = false
 theme = "auto"          # Windows 아이콘: auto|light|dark
@@ -188,8 +196,8 @@ theme = "auto"          # Windows 아이콘: auto|light|dark
 
 [pricing_overrides]      # "model-prefix" = { input=, output=, cache_read=, cache_write= }  (USD / 1M tokens)
 ```
-- **API 키는 config에 저장하지 않는다.** `keyring` (service `tokencat`, user = provider id). 우선순위: 환경변수(`TOKENCAT_ANTHROPIC_ADMIN_KEY`, `TOKENCAT_OPENAI_ADMIN_KEY`) > keyring.
-- 키 입력: `tokencat auth set anthropic` / `tokencat auth set openai` (stdin에서 echo 없이 읽기, `rpassword`), `tokencat auth clear <p>`. 인자 없이 실행하면 트레이 앱.
+- **API 키는 config에 저장하지 않는다.** `keyring` (service `tokenpig`, user = provider id). 우선순위: 환경변수(`TOKENPIG_ANTHROPIC_ADMIN_KEY`, `TOKENPIG_OPENAI_ADMIN_KEY`) > keyring.
+- 키 입력: `tokenpig auth set anthropic` / `tokenpig auth set openai` (stdin에서 echo 없이 읽기, `rpassword`), `tokenpig auth clear <p>`. 인자 없이 실행하면 트레이 앱.
 - config 파일 변경은 메뉴 "Reload Config"로 반영 (파일 watcher 불필요).
 
 ### 2.6 가격표 (`pricing.rs`)
@@ -198,21 +206,71 @@ theme = "auto"          # Windows 아이콘: auto|light|dark
 - 사용자 `pricing_overrides` 가 우선.
 
 ### 2.7 디스크 캐시
-- `dirs::cache_dir()/tokencat/state.json`: tail offset + 일별 집계(provider×model×day). 재시작 시 전체 재파싱을 피함. 손상되면 삭제 후 재스캔.
+- `dirs::cache_dir()/tokenpig/state.json`: tail offset + 일별 집계(provider×model×day). 재시작 시 전체 재파싱을 피함. 손상되면 삭제 후 재스캔.
 
 ---
 
 ## 3. UI
 
+### 3.0 돼지 몸집 (fullness) — 핵심 컨셉
+돼지저금통 메타포: 돼지 몸집 = 아직 남아 있는 양. **소진율 `r` (0.0~1.0+)** 이 클수록 홀쭉.
+
+**r 계산** (`tokenpig-core/src/fullness.rs`, 순수 함수 + 단위 테스트):
+```
+r_limits = max(limit.used_percent / 100)   // Snapshot의 모든 provider limits 중, stale(resets_at 지남) 제외
+r_budget = today.tokens / daily_budget_tokens   // daily_budget_tokens == 0 이면 미사용
+r = match fullness_source {
+      Auto   => max(r_limits, r_budget),   // 기본값
+      Limits => r_limits (없으면 r_budget로 폴백),
+      Budget => r_budget,
+    }
+```
+- `today.tokens` 는 메뉴의 "오늘" 합계와 같은 값(`count_cache_reads` 설정 따름).
+- 어느 값이 r을 결정했는지(`driver`: 예 `Codex 5h 한도`, `Claude 주간 한도`, `일일 예산`)도 함께 반환 → 메뉴/툴팁 표시용.
+- Snapshot에 `fullness: Fullness { ratio, stage, driver }` 추가.
+
+**단계 (stage)** — 프레임 세트 선택:
+| stage | r 범위 | 모습 |
+|---|---|---|
+| 0 | < 0.20 | 빵빵한 돼지 (몸통 최대, 배가 둥글게 처짐) |
+| 1 | 0.20–0.40 | 통통 |
+| 2 | 0.40–0.60 | 보통 |
+| 3 | 0.60–0.80 | 마름 |
+| 4 | 0.80–1.00 | 홀쭉 (갈비뼈 라인 1px, 다리 가늘게) |
+| 5 | ≥ 1.00 | 탈진: 홀쭉한 돼지가 엎어져 있음 (달리지 않음, 정지 프레임) |
+- 깜빡임 방지 히스테리시스: 단계를 **내릴 때(살이 찔 때)** 경계보다 0.03 아래로 내려가야 전환. (리셋 직후엔 바로 크게 떨어지므로 문제 없음)
+- 단계 경계가 바뀔 때 별도 전환 애니메이션은 없음(v1).
+
+**애니메이션 조합**: 달리기 속도(§2.4)는 그대로, 프레임 세트만 stage별로 교체.
+- rate > 0 && stage < 5 → `pig_s{stage}_run_{0..3}` 순환
+- rate == 0 && stage < 5 → `pig_s{stage}_idle` (서 있는/앉은 정지 프레임, 타이머 중지)
+- stage == 5 → `pig_exhausted` (정지)
+- provider 에러 && stage < 5 → 현재 stage idle 프레임 + "!" 배지 (`pig_s{stage}_error`)
+
+**설정 추가** (`config.toml`):
+```toml
+fullness_source = "auto"        # auto | limits | budget
+daily_budget_tokens = 2000000   # 0 = 예산 미사용
+```
+메뉴 "몸무게 기준 ▸ (●자동 ○구독 한도 ○일일 예산)" 라디오 추가. 예산 값은 설정 파일에서 편집.
+
+**메뉴/툴팁 헤더**:
+- 메뉴 첫 줄: `TokenPig — 12.3k tok/min`, 둘째 줄: `🐷 남은 양 50% · Codex 5h 한도 기준 (리셋 21:45)` (예산 기준이면 `오늘 1.0M / 2.0M`)
+- Windows 툴팁: `TokenPig — 12.3k tok/min · 남은 양 50%`
+- 메뉴바 텍스트 표시 형식에 `"remaining"`(남은 %) 옵션 추가.
+
 ### 3.1 트레이 아이콘
-- 고양이 달리기 5프레임 + 앉은(idle) 1프레임 + 에러 표시 1프레임(작은 "!" 배지).
-- macOS: 18pt 기준 **템플릿 이미지**(검정+알파, `set_icon_as_template(true)`)로 다크/라이트 자동 대응. @2x(36px 높이) 해상도 사용. `set_title` 로 아이콘 옆 텍스트(`12.3k/m`).
-- Windows: 16/20/24/32px 중 DPI에 맞는 크기, 라이트/다크 2세트(흰 고양이/검은 고양이). 작업표시줄 테마는 레지스트리 `HKCU\...\Themes\Personalize\SystemUsesLightTheme` 으로 판단. 텍스트 대신 **툴팁**에 요약(`TokenCat — 12.3k tok/min · 오늘 1.2M`).
-- 아이콘 디코드는 시작 시 1회, 프레임별 `tray_icon::Icon` 캐시.
+- 돼지 프레임 세트: 5 stage × (달리기 4 + idle 1 + error 1) + stage 5의 `pig_exhausted` 1장 = 총 31장/스타일. (§3.0)
+- 실루엣이 16px에서도 돼지로 읽혀야 함: 들창코(콧구멍 2px 점), 삼각 귀, 돌돌 말린 꼬리. 몸통 폭/높이 차이가 stage 0↔4에서 한눈에 보일 것(stage 0 몸통 높이 ≈ stage 4의 2배).
+- 캔버스는 모든 stage 동일 크기(정사각형), 발 위치(바닥선) 고정 → 단계 전환 시 아이콘이 튀지 않게.
+- macOS는 시작 시 36×36px PNG를 18×18pt **템플릿 NSImage**(검정+알파, @2x)로 디코드하고 캐시한다. 메인 스레드에서 `tray-icon`의 `ns_status_item()`으로 얻은 버튼의 이미지를 교체한다. `set_title`로 아이콘 옆 텍스트(`12.3k/m`)를 갱신한다.
+- Windows: 16/20/24/32px 중 DPI에 맞는 크기, 라이트/다크 2세트(검은 돼지/흰 돼지). 작업표시줄 테마는 레지스트리 `HKCU\...\Themes\Personalize\SystemUsesLightTheme` 으로 판단. 텍스트 대신 **툴팁**에 요약(`TokenPig — 12.3k tok/min · 남은 양 50%`).
+- Windows는 시작 시 모든 프레임을 디코드하고 `HICON`을 생성한다. `tray_icon::Icon`을 캐시해 프레임 교체 시 핸들을 재사용한다.
 
 ### 3.2 메뉴 (클릭 시)
 ```
-TokenCat — 12.3k tok/min
+TokenPig — 12.3k tok/min
+🐷 남은 양 50% · Codex 5h 한도 기준 (리셋 21:45)
 ─────────────
 Claude                       오늘 842k · ≈$3.10
    이번 달 18.2M · ≈$61.40
@@ -224,7 +282,8 @@ ChatGPT / OpenAI             오늘 120k · ≈$0.40
    Codex 5h 한도 0% · 주간 0% (plus)
 Gemini                       데이터 없음
 ─────────────
-표시 형식 ▸  (●속도 ○오늘 토큰 ○오늘 비용 ○아이콘만)
+표시 형식 ▸  (●속도 ○오늘 토큰 ○오늘 비용 ○남은 양 ○아이콘만)
+몸무게 기준 ▸ (●자동 ○구독 한도 ○일일 예산)
 Providers ▸  (체크박스: 각 provider on/off)
 ☐ 로그인 시 실행
 지금 새로고침
@@ -232,7 +291,7 @@ Providers ▸  (체크박스: 각 provider on/off)
 로그 폴더 열기
 설정 다시 불러오기
 ─────────────
-TokenCat 정보 (버전)
+TokenPig 정보 (버전)
 종료
 ```
 - 숫자 포맷: `1.2k`, `3.4M`, `1.1B`. 금액 소수 2자리.
@@ -244,17 +303,18 @@ TokenCat 정보 (버전)
 
 ## 4. 아이콘/에셋
 
-- `tools/icongen`: 코드로 픽셀아트 고양이 프레임을 그려 PNG 출력(결정적, 리포에 결과물 커밋). 32×32 그리드 원본 → 정수 배율로 18/36/16/20/24/32/48px 생성. 
-  - 출력: `crates/tokencat-app/assets/tray/mac/cat_{0..4}@2x.png`, `cat_idle@2x.png`, `cat_error@2x.png` (템플릿용 검정), `tray/win/{light,dark}/cat_{0..4}_{16,20,24,32}.png` 등.
-- 앱 아이콘(1024px, Dock/파인더/exe/설치파일용): 동일 고양이의 컬러 버전. `.icns`(iconutil) / `.ico`(멀티 사이즈) 생성까지 스크립트화.
-- 실제 달리는 느낌이 나게: 다리 위치 사이클 + 몸통 1px 상하 바운스 + 꼬리.
+- `tools/icongen`: 코드로 픽셀아트 돼지 프레임을 그려 PNG 출력(결정적, 리포에 결과물 커밋). 원본 그리드 → 정수 배율로 18/36/16/20/24/32/48px 생성. 몸통은 stage별 파라미터(폭, 높이, 배 처짐)로 생성해 같은 코드에서 6단계가 나오게.
+  - 출력: `crates/tokenpig-app/assets/tray/mac/pig_s{0..4}_{run_0..3,idle,error}@2x.png`, `pig_exhausted@2x.png` (템플릿용 검정), `tray/win/{light,dark}/…_{16,20,24,32}.png`.
+  - 기존 `cat_*` 에셋은 삭제.
+- 앱 아이콘(1024px): 분홍 돼지저금통 컬러 버전(등에 동전 투입구, 동전 하나가 들어가는 모습). `.icns` / `.ico` 생성.
+- 달리는 느낌: 짧은 다리 4프레임 사이클 + 몸통 1px 바운스 + 꼬리 흔들림. 홀쭉할수록 다리가 길어 보이게(몸통이 위로 줄어듦).
 
 ---
 
 ## 5. 빌드 & 배포
 
-- `cargo build --release -p tokencat-app` 두 OS 모두 통과해야 함. Windows 바이너리는 `#![cfg_attr(windows, windows_subsystem = "windows")]` (단, `auth` 서브커맨드 실행 시 `AttachConsole(ATTACH_PARENT_PROCESS)`로 콘솔 출력).
-- macOS: `packaging/macos/bundle.sh` → `target/TokenCat.app` (Info.plist `LSUIElement=true`, `CFBundleIdentifier=dev.tokencat.app`), universal2(`lipo`) 옵션. 코드서명은 선택(환경변수 있을 때만).
+- `cargo build --release -p tokenpig-app` 두 OS 모두 통과해야 함. Windows 바이너리는 `#![cfg_attr(windows, windows_subsystem = "windows")]` (단, `auth` 서브커맨드 실행 시 `AttachConsole(ATTACH_PARENT_PROCESS)`로 콘솔 출력).
+- macOS: `packaging/macos/bundle.sh` → `target/TokenPig.app` (Info.plist `LSUIElement=true`, `CFBundleIdentifier=dev.tokenpig.app`), universal2(`lipo`) 옵션. 코드서명은 선택(환경변수 있을 때만).
 - Windows: 단일 exe + zip. (MSI는 v2)
 - 단일 인스턴스 보장: 락 파일(`fs4` 또는 `single-instance` 크레이트).
 - CI: GitHub Actions — `macos-latest`, `windows-latest` 에서 `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test`, release 빌드 아티팩트 업로드.
@@ -263,7 +323,7 @@ TokenCat 정보 (버전)
 
 ## 6. 테스트
 
-- `tokencat-core` 단위 테스트: 각 provider 파서에 fixture JSONL/JSON (정상, 중복, 깨진 줄, 잘린 마지막 줄, null info), tail 증분/회전, 집계(자정 경계, 타임존), 가격 prefix 매칭, rate 계산.
+- `tokenpig-core` 단위 테스트: 각 provider 파서에 fixture JSONL/JSON (정상, 중복, 깨진 줄, 잘린 마지막 줄, null info), tail 증분/회전, 집계(자정 경계, 타임존), 가격 prefix 매칭, rate 계산.
 - API provider: `wiremock`으로 페이지네이션/401/429 응답 테스트. 429/5xx는 지수 백오프(최대 30분).
 - 앱 크레이트: 포맷 함수, 애니메이션 간격 함수 단위 테스트. 트레이 자체는 수동 확인.
 
