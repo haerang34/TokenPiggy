@@ -32,10 +32,35 @@ jobs:
         run: cargo +stable test --locked --workspace
       - name: Package macOS universal app
         if: runner.os == 'macOS'
+        env:
+          # Optional. Without these secrets the app is ad-hoc signed and macOS
+          # asks the user to allow it once in Privacy & Security.
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          TOKENPIGGY_NOTARY_APPLE_ID: ${{ secrets.APPLE_ID }}
+          TOKENPIGGY_NOTARY_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TOKENPIGGY_NOTARY_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: |
           rustup target add --toolchain stable aarch64-apple-darwin x86_64-apple-darwin
+          if [[ -n "$MACOS_CERTIFICATE_P12" ]]; then
+            keychain="$RUNNER_TEMP/signing.keychain-db"
+            keychain_password="$(uuidgen)"
+            security create-keychain -p "$keychain_password" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$keychain_password" "$keychain"
+            printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+            security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" \
+              -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+            rm "$RUNNER_TEMP/certificate.p12"
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+            security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+            export TOKENPIGGY_CODESIGN_IDENTITY="$MACOS_SIGNING_IDENTITY"
+          else
+            unset TOKENPIGGY_NOTARY_APPLE_ID
+          fi
           packaging/macos/bundle.sh --universal
-          ditto -c -k --keepParent target/TokenPig.app target/TokenPig-macOS-universal.zip
+          ditto -c -k --keepParent target/TokenPiggy.app target/TokenPiggy-macOS-universal.zip
       - name: Package Windows x64 app
         if: runner.os == 'Windows'
         shell: pwsh
@@ -45,12 +70,12 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS'
         with:
-          name: TokenPig-macOS-universal
-          path: target/TokenPig-macOS-universal.zip
+          name: TokenPiggy-macOS-universal
+          path: target/TokenPiggy-macOS-universal.zip
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
-          name: TokenPig-Windows-x64
-          path: target/TokenPig-Windows-x64.zip
+          name: TokenPiggy-Windows-x64
+          path: target/TokenPiggy-Windows-x64.zip
           if-no-files-found: error

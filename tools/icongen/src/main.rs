@@ -171,7 +171,7 @@ fn app_icon() -> RgbaImage {
 fn save_app(assets: &Path) -> Result<()> {
     let app = app_icon();
     let sized = |side| imageops::resize(&app, side, side, imageops::FilterType::Lanczos3);
-    sized(1024).save(assets.join("TokenPig.png"))?;
+    sized(1024).save(assets.join("TokenPiggy.png"))?;
     let mut ico = IconDir::new(ResourceType::Icon);
     for side in [16, 20, 24, 32, 48, 64, 128, 256] {
         ico.add_entry(IconDirEntry::encode(&IconImage::from_rgba_data(
@@ -180,7 +180,7 @@ fn save_app(assets: &Path) -> Result<()> {
             sized(side).into_raw(),
         ))?);
     }
-    ico.write(File::create(assets.join("TokenPig.ico"))?)?;
+    ico.write(File::create(assets.join("TokenPiggy.ico"))?)?;
     let mut icns = IconFamily::new();
     for side in [16, 32, 128, 256, 512] {
         for scale in [1, 2] {
@@ -192,12 +192,12 @@ fn save_app(assets: &Path) -> Result<()> {
             icns.add_icon_with_type(&image, format)?;
         }
     }
-    icns.write(File::create(assets.join("TokenPig.icns"))?)?;
+    icns.write(File::create(assets.join("TokenPiggy.icns"))?)?;
     Ok(())
 }
 
 fn main() -> Result<()> {
-    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/tokenpig-app/assets");
+    let assets = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/tokenpiggy-app/assets");
     let assets = assets.canonicalize()?;
     tray::save(&assets)?;
     save_app(&assets)?;

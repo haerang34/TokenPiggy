@@ -21,41 +21,64 @@ mkdir -p target
 stage="$(mktemp -d target/.bundle.XXXXXX)"
 trap 'rm -rf "$stage"' EXIT
 
-app="$stage/TokenPig.app"
+app="$stage/TokenPiggy.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-binary="$app/Contents/MacOS/tokenpig"
+binary="$app/Contents/MacOS/tokenpiggy"
 
 if "$universal"; then
     for target in aarch64-apple-darwin x86_64-apple-darwin; do
-        cargo build --locked --release -p tokenpig-app --target "$target"
+        cargo build --locked --release -p tokenpiggy-app --target "$target"
     done
-    lipo -create target/aarch64-apple-darwin/release/tokenpig \
-        target/x86_64-apple-darwin/release/tokenpig -output "$binary"
+    lipo -create target/aarch64-apple-darwin/release/tokenpiggy \
+        target/x86_64-apple-darwin/release/tokenpiggy -output "$binary"
 else
-    cargo build --locked --release -p tokenpig-app
-    install -m 755 target/release/tokenpig "$binary"
+    cargo build --locked --release -p tokenpiggy-app
+    install -m 755 target/release/tokenpiggy "$binary"
 fi
 
 install -m 644 packaging/macos/Info.plist "$app/Contents/Info.plist"
-install -m 644 crates/tokenpig-app/assets/TokenPig.icns "$app/Contents/Resources/TokenPig.icns"
+install -m 644 crates/tokenpiggy-app/assets/TokenPiggy.icns "$app/Contents/Resources/TokenPiggy.icns"
 plutil -lint "$app/Contents/Info.plist"
 
-if [[ -n "${TOKENPIG_CODESIGN_IDENTITY:-}" ]]; then
-    codesign --force --options runtime --sign "$TOKENPIG_CODESIGN_IDENTITY" "$app"
-    codesign --verify --strict "$app"
+if [[ -n "${TOKENPIGGY_CODESIGN_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$TOKENPIGGY_CODESIGN_IDENTITY" "$app"
+else
+    # Without a Developer ID, seal the bundle with an ad-hoc signature. Adding
+    # Info.plist and the icon after linking otherwise leaves a broken signature,
+    # which Gatekeeper reports as a damaged app instead of an unidentified one.
+    codesign --force --sign - "$app"
+fi
+codesign --verify --strict --verbose=2 "$app"
+
+notary=()
+if [[ -n "${TOKENPIGGY_NOTARY_PROFILE:-}" ]]; then
+    notary=(--keychain-profile "$TOKENPIGGY_NOTARY_PROFILE")
+elif [[ -n "${TOKENPIGGY_NOTARY_APPLE_ID:-}" ]]; then
+    notary=(--apple-id "$TOKENPIGGY_NOTARY_APPLE_ID"
+        --team-id "${TOKENPIGGY_NOTARY_TEAM_ID:?TOKENPIGGY_NOTARY_TEAM_ID is required}"
+        --password "${TOKENPIGGY_NOTARY_PASSWORD:?TOKENPIGGY_NOTARY_PASSWORD is required}")
+fi
+if ((${#notary[@]})); then
+    if [[ -z "${TOKENPIGGY_CODESIGN_IDENTITY:-}" ]]; then
+        echo "Notarization requires TOKENPIGGY_CODESIGN_IDENTITY" >&2
+        exit 2
+    fi
+    ditto -c -k --keepParent "$app" "$stage/notarize.zip"
+    xcrun notarytool submit "$stage/notarize.zip" "${notary[@]}" --wait
+    xcrun stapler staple "$app"
 fi
 
 if "$dmg"; then
-    hdiutil create -volname TokenPig -srcfolder "$app" -format UDZO -ov target/TokenPig.dmg
+    hdiutil create -volname TokenPiggy -srcfolder "$app" -format UDZO -ov target/TokenPiggy.dmg
 fi
 
-if [[ -e target/TokenPig.app || -L target/TokenPig.app ]]; then
-    mv target/TokenPig.app "$stage/previous.app"
+if [[ -e target/TokenPiggy.app || -L target/TokenPiggy.app ]]; then
+    mv target/TokenPiggy.app "$stage/previous.app"
 fi
-if ! mv "$app" target/TokenPig.app; then
+if ! mv "$app" target/TokenPiggy.app; then
     if [[ -e "$stage/previous.app" || -L "$stage/previous.app" ]]; then
-        mv "$stage/previous.app" target/TokenPig.app
+        mv "$stage/previous.app" target/TokenPiggy.app
     fi
     exit 1
 fi
-echo "Built target/TokenPig.app"
+echo "Built target/TokenPiggy.app"

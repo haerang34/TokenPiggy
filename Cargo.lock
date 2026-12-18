@@ -1142,7 +1142,7 @@ dependencies = [
 
 [[package]]
 name = "icongen"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "icns",
@@ -2645,8 +2645,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
-name = "tokenpig-app"
-version = "0.1.0"
+name = "tokenpiggy-app"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "auto-launch",
@@ -2663,7 +2663,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tao",
- "tokenpig-core",
+ "tokenpiggy-core",
  "tokio",
  "tracing",
  "tracing-appender",
@@ -2674,8 +2674,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "tokenpig-core"
-version = "0.1.0"
+name = "tokenpiggy-core"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "async-trait",
