@@ -20,6 +20,7 @@ use {
     anyhow::Context,
     objc2::{rc::Retained, MainThreadMarker},
     objc2_app_kit::{NSCellImagePosition, NSStatusBarButton},
+    objc2_foundation::NSString,
 };
 
 const MODES: [DisplayMode; 6] = [
@@ -541,7 +542,7 @@ impl Tray {
         self.pigs.truncate(picks.len());
         while self.pigs.len() < picks.len() {
             let vendor = views[picks[self.pigs.len()]].vendor;
-            let pig = self.create_pig(vendor)?;
+            let pig = self.create_pig(self.pigs.len(), vendor)?;
             self.pigs.push(pig);
         }
         for (pig, &index) in self.pigs.iter_mut().zip(&picks) {
@@ -557,7 +558,7 @@ impl Tray {
         self.sync_frames()
     }
 
-    fn create_pig(&self, vendor: Vendor) -> Result<Pig> {
+    fn create_pig(&self, slot: usize, vendor: Vendor) -> Result<Pig> {
         let frame = Frame::Idle(0);
         let builder = TrayIconBuilder::new()
             .with_menu(Box::new(self.menu.clone()))
@@ -570,9 +571,14 @@ impl Tray {
 
         #[cfg(target_os = "macos")]
         let button = {
-            let button = icon
+            let item = icon
                 .ns_status_item()
-                .and_then(|item| item.button(self.mtm))
+                .context("Could not access tray status item")?;
+            // A fixed name per slot lets macOS and menu bar managers such as
+            // Hidden Bar remember where each bank sits and whether it shows.
+            item.setAutosaveName(Some(&NSString::from_str(&format!("TokenPiggy-{slot}"))));
+            let button = item
+                .button(self.mtm)
                 .context("Could not access tray status button")?;
             button.setImagePosition(NSCellImagePosition::ImageLeft);
             button.setImage(Some(self.icons.frame(self.icon_style, vendor, frame)));

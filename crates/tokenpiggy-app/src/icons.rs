@@ -95,7 +95,13 @@ const RAINBOW: [[u8; 3]; 6] = [
 /// Paints every visible pixel of a black frame in the vendor's color. Gemini's
 /// bank gets horizontal rainbow bands across the pig's height.
 fn tint(image: &mut RgbaImage, vendor: Vendor) {
-    let height = image.height() as f32;
+    let rows: Vec<u32> = image
+        .enumerate_pixels()
+        .filter(|(_, _, pixel)| pixel[3] != 0)
+        .map(|(_, y, _)| y)
+        .collect();
+    let top = rows.iter().copied().min().unwrap_or(0) as f32;
+    let height = (rows.iter().copied().max().unwrap_or(0) as f32 - top + 1.0).max(1.0);
     for (_, y, pixel) in image.enumerate_pixels_mut() {
         if pixel[3] == 0 {
             continue;
@@ -104,8 +110,7 @@ fn tint(image: &mut RgbaImage, vendor: Vendor) {
             Vendor::Anthropic => CLAUDE_ORANGE,
             Vendor::OpenAI => CODEX_BLUE_VIOLET,
             Vendor::Google => {
-                // The pig spans roughly the middle 80% of the frame.
-                let position = ((y as f32 + 0.5) / height - 0.1) / 0.8;
+                let position = (y as f32 - top + 0.5) / height;
                 let band = (position * RAINBOW.len() as f32).floor();
                 RAINBOW[band.clamp(0.0, (RAINBOW.len() - 1) as f32) as usize]
             }
@@ -183,8 +188,8 @@ fn load_frame(frame: RgbaImage) -> Result<Icon> {
         !rep.bitmapData().is_null(),
         "Could not decode tray frame PNG"
     );
-    // The 44×44 px representation covers 22×22 points at Retina scale.
-    let size = NSSize::new(22.0, 22.0);
+    // Frames are drawn at Retina scale: 44 px tall covers the 22 point bar.
+    let size = NSSize::new(frame.width() as f64 / 2.0, frame.height() as f64 / 2.0);
     rep.setSize(size);
     let image = NSImage::initWithSize(NSImage::alloc(), size);
     image.addRepresentation(&rep);
