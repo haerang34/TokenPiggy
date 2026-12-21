@@ -558,7 +558,11 @@ impl Tray {
         self.sync_frames()
     }
 
-    fn create_pig(&self, slot: usize, vendor: Vendor) -> Result<Pig> {
+    fn create_pig(
+        &self,
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] slot: usize,
+        vendor: Vendor,
+    ) -> Result<Pig> {
         let frame = Frame::Idle(0);
         let builder = TrayIconBuilder::new()
             .with_menu(Box::new(self.menu.clone()))
