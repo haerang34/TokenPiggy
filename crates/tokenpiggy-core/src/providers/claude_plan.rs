@@ -55,15 +55,19 @@ impl Provider for ClaudePlan {
     }
 
     async fn poll(&mut self, _since: DateTime<Utc>) -> Result<PollResult> {
-        self.api.ready().map_err(|_| PollError::Unavailable)?;
+        self.api.ready()?;
         let token = tokio::task::spawn_blocking(load_token)
             .await
             .ok()
             .flatten()
-            .ok_or(PollError::Unavailable)?;
-        let result = self.fetch(&token).await;
+            .ok_or(PollError::MissingCredentials)?;
+        // Only Claude Code refreshes this token, so skip the request once it has expired.
+        if token.expired(Utc::now()) {
+            return Err(PollError::Authentication.into());
+        }
+        let result = self.fetch(&token.access_token).await;
         self.api.record(&result);
-        result.map_err(|_| PollError::Unavailable.into())
+        Ok(result?)
     }
 }
 
@@ -100,16 +104,25 @@ struct Credentials {
 #[serde(rename_all = "camelCase")]
 struct OAuth {
     access_token: String,
+    /// Unix time in milliseconds.
+    expires_at: Option<i64>,
 }
 
-fn parse_token(bytes: &[u8]) -> Option<String> {
+impl OAuth {
+    fn expired(&self, now: DateTime<Utc>) -> bool {
+        self.expires_at
+            .is_some_and(|expires_at| expires_at <= now.timestamp_millis())
+    }
+}
+
+fn parse_token(bytes: &[u8]) -> Option<OAuth> {
     let credentials: Credentials = serde_json::from_slice(bytes).ok()?;
-    let token = credentials.claude_ai_oauth.access_token;
-    (!token.is_empty()).then_some(token)
+    let token = credentials.claude_ai_oauth;
+    (!token.access_token.is_empty()).then_some(token)
 }
 
 #[cfg(target_os = "macos")]
-fn load_token() -> Option<String> {
+fn load_token() -> Option<OAuth> {
     use std::process::{Command, Stdio};
 
     // The service name is stable across account names. Capture the password
@@ -133,7 +146,7 @@ fn load_token() -> Option<String> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn load_token() -> Option<String> {
+fn load_token() -> Option<OAuth> {
     let path = dirs::home_dir()?.join(".claude").join(".credentials.json");
     parse_token(&std::fs::read(path).ok()?)
 }
@@ -148,10 +161,42 @@ mod tests {
     #[test]
     fn extracts_only_the_access_token_from_credentials() {
         let token =
-            parse_token(br#"{"claudeAiOauth":{"accessToken":"test","refreshToken":"unused"}}"#);
-        assert_eq!(token.as_deref(), Some("test"));
+            parse_token(br#"{"claudeAiOauth":{"accessToken":"test","refreshToken":"unused"}}"#)
+                .unwrap();
+        assert_eq!(token.access_token, "test");
+        assert!(!token.expired(Utc::now()));
         assert!(parse_token(br#"{"claudeAiOauth":{"accessToken":""}}"#).is_none());
         assert!(parse_token(br#"{"claudeAiOauth":null}"#).is_none());
+    }
+
+    #[test]
+    fn expiry_is_read_in_milliseconds() {
+        let token =
+            parse_token(br#"{"claudeAiOauth":{"accessToken":"test","expiresAt":1766000000000}}"#)
+                .unwrap();
+        let at = |seconds| DateTime::from_timestamp(seconds, 0).unwrap();
+        assert!(!token.expired(at(1_765_999_999)));
+        assert!(token.expired(at(1_766_000_000)));
+    }
+
+    #[tokio::test]
+    async fn reports_why_the_usage_request_failed() {
+        for (status, expected) in [
+            (401, "authentication failed"),
+            (429, "rate limited"),
+            (503, "service unavailable"),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(path(USAGE))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&server)
+                .await;
+            let provider = ClaudePlan {
+                api: ApiClient::new(&server.uri()),
+            };
+            let error = provider.fetch("test-token").await.unwrap_err();
+            assert_eq!(error.to_string(), expected);
+        }
     }
 
     #[tokio::test]

@@ -124,7 +124,7 @@ impl LimitRows {
                 Some(format!(
                     "{name} — {}",
                     if self.id == ProviderId::ClaudePlan {
-                        text.unavailable
+                        text.plan_status(reason)
                     } else {
                         text.status(reason)
                     }

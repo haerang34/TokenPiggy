@@ -25,6 +25,10 @@ pub struct Strings {
     pub missing_key: &'static str,
     pub rate_limited: &'static str,
     pub invalid_response: &'static str,
+    pub plan_sign_in: &'static str,
+    pub plan_expired: &'static str,
+    pub plan_rate_limited: &'static str,
+    pub plan_offline: &'static str,
     pub experimental_plan: &'static str,
     pub five_hour: &'static str,
     pub left: &'static str,
@@ -109,6 +113,17 @@ impl Strings {
             _ => self.unavailable,
         }
     }
+
+    /// Claude Plan reads Claude Code's sign-in rather than a TokenPiggy key,
+    /// so its failures point at Claude Code instead.
+    pub fn plan_status(&self, reason: &str) -> &'static str {
+        match reason {
+            "credentials missing" => self.plan_sign_in,
+            "authentication failed" => self.plan_expired,
+            "rate limited" => self.plan_rate_limited,
+            _ => self.plan_offline,
+        }
+    }
 }
 
 static EN: Strings = Strings {
@@ -133,6 +148,10 @@ static EN: Strings = Strings {
     missing_key: "Admin key missing",
     rate_limited: "Rate limited",
     invalid_response: "Invalid response",
+    plan_sign_in: "Sign-in needed",
+    plan_expired: "Token expired",
+    plan_rate_limited: "Rate limited",
+    plan_offline: "Connection failed",
     experimental_plan: "Claude Plan (experimental)",
     five_hour: "5-hour",
     left: "left",
@@ -173,6 +192,10 @@ static KO: Strings = Strings {
     missing_key: "관리자 키 없음",
     rate_limited: "요청 한도 초과",
     invalid_response: "잘못된 응답",
+    plan_sign_in: "로그인 필요",
+    plan_expired: "토큰 만료",
+    plan_rate_limited: "요청 제한",
+    plan_offline: "연결 실패",
     experimental_plan: "Claude 구독 (실험적)",
     five_hour: "5시간",
     left: "남음",
