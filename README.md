@@ -15,7 +15,7 @@ cargo test --workspace
 cargo build --release -p tokenpiggy-app
 ```
 
-For macOS, run `packaging/macos/bundle.sh` to build `target/TokenPiggy.app`. Add `--universal` for Apple Silicon and Intel together after installing both Rust targets. Add `--dmg` for a disk image. Open the app to start the tray.
+For macOS, run `packaging/macos/bundle.sh` to build `target/TokenPiggy.app`. Add `--universal` for Apple Silicon and Intel together after installing both Rust targets. Add `--dmg` for `target/TokenPiggy.dmg`, a disk image that installs by dragging TokenPiggy into Applications. Open the app to start the tray.
 
 The bundle is ad-hoc signed by default. Set `TOKENPIGGY_CODESIGN_IDENTITY` to a Developer ID Application identity to sign it for distribution. To notarize as well, set `TOKENPIGGY_NOTARY_PROFILE` to a `notarytool store-credentials` profile, or set `TOKENPIGGY_NOTARY_APPLE_ID`, `TOKENPIGGY_NOTARY_TEAM_ID`, and `TOKENPIGGY_NOTARY_PASSWORD` (an app-specific password). The release workflow does this when the repository secrets `MACOS_CERTIFICATE_P12` (base64), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, and `APPLE_APP_PASSWORD` are set.
 
@@ -25,7 +25,9 @@ A downloaded build without a Developer ID and notarization is blocked the first 
 
 ```sh
 xattr -dr com.apple.quarantine /Applications/TokenPiggy.app
-``` On Windows, run `packaging/windows/zip.ps1` with PowerShell for a ZIP containing the x64 executable.
+```
+
+On Windows, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`winget install JRSoftware.InnoSetup`) and run `packaging/windows/installer.ps1` with PowerShell. It builds `target/TokenPiggy-Windows-x64-Setup.exe`, a per-user installer that needs no administrator rights. It adds a Start menu shortcut and an uninstaller, which also removes the Launch at Login entry. The installer is unsigned, so Windows SmartScreen may ask for confirmation under More info > Run anyway.
 
 To cross-check Windows from a Mac, install the `x86_64-pc-windows-msvc` Rust target and point `TOKENPIGGY_LLVM_ROOT` at an extracted LLVM-MinGW macOS toolchain. This supplies the C compiler and resource tools for the type check. The Windows release workflow uses the native MSVC toolchain to link and package the executable. [LLVM-MinGW releases](https://github.com/mstorsjo/llvm-mingw/releases)
 

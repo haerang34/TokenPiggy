@@ -59,23 +59,27 @@ jobs:
           else
             unset TOKENPIGGY_NOTARY_APPLE_ID
           fi
-          packaging/macos/bundle.sh --universal
-          ditto -c -k --keepParent target/TokenPiggy.app target/TokenPiggy-macOS-universal.zip
-      - name: Package Windows x64 app
+          packaging/macos/bundle.sh --universal --dmg
+          mv target/TokenPiggy.dmg target/TokenPiggy-macOS-universal.dmg
+      - name: Package Windows x64 installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           rustup target add --toolchain stable x86_64-pc-windows-msvc
-          ./packaging/windows/zip.ps1
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup install failed" }
+          }
+          ./packaging/windows/installer.ps1
       - uses: actions/upload-artifact@v4
         if: runner.os == 'macOS'
         with:
           name: TokenPiggy-macOS-universal
-          path: target/TokenPiggy-macOS-universal.zip
+          path: target/TokenPiggy-macOS-universal.dmg
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
         with:
           name: TokenPiggy-Windows-x64
-          path: target/TokenPiggy-Windows-x64.zip
+          path: target/TokenPiggy-Windows-x64-Setup.exe
           if-no-files-found: error

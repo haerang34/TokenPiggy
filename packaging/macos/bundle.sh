@@ -69,7 +69,16 @@ if ((${#notary[@]})); then
 fi
 
 if "$dmg"; then
-    hdiutil create -volname TokenPiggy -srcfolder "$app" -format UDZO -ov target/TokenPiggy.dmg
+    # The Applications link lets people install by dragging the app across.
+    dmg_root="$stage/dmg"
+    mkdir -p "$dmg_root"
+    ditto "$app" "$dmg_root/TokenPiggy.app"
+    ln -s /Applications "$dmg_root/Applications"
+    hdiutil create -volname TokenPiggy -srcfolder "$dmg_root" -format UDZO -ov target/TokenPiggy.dmg
+    if [[ -n "${TOKENPIGGY_CODESIGN_IDENTITY:-}" ]]; then
+        codesign --force --timestamp --sign "$TOKENPIGGY_CODESIGN_IDENTITY" target/TokenPiggy.dmg
+    fi
+    echo "Built target/TokenPiggy.dmg"
 fi
 
 if [[ -e target/TokenPiggy.app || -L target/TokenPiggy.app ]]; then
