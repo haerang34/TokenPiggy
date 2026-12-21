@@ -2,6 +2,24 @@
 
 TokenPiggy is a Rust menu bar app for macOS 12+ and a system tray app for Windows 10/11 x64. Each vendor has its own piggy bank: orange for Claude, blue-violet for Codex, and rainbow for Gemini. Each bank's coin stack drains as the vendor's subscription limits or the daily token budget are used up, and the bank lies down empty when nothing is left. The number beside a bank is the share of its five-hour window left by default. The menu can switch it to the weekly window, rate, today's tokens or cost, or nothing. By default one bank takes turns between the vendors in use every few seconds (`rotate_seconds`, default 5). The menu can instead show only the vendor closest to its limit, or every vendor in use, up to three. Click a bank to see how much of each five-hour and weekly window is left. Codex reports its windows in its local session logs. Claude's windows need the Claude Plan provider turned on. The interface follows the system language for English and Korean.
 
+## Install
+
+macOS 12 or later:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/haerang34/TokenPiggy/main/install.sh | bash
+```
+
+Windows 10/11 x64, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/haerang34/TokenPiggy/main/install.ps1 | iex
+```
+
+Both scripts download the latest [release](https://github.com/haerang34/TokenPiggy/releases/latest), install it for the current user, and start the app. Run them again to update. A package downloaded through a browser instead opens with a security prompt the first time, because the builds are not notarized or code signed; see [Opening an unnotarized build on macOS](#opening-an-unnotarized-build-on-macos).
+
+To publish a release, set the version in `Cargo.toml` and `packaging/macos/Info.plist`, then push a matching tag such as `v0.1.2`. The workflow builds both packages and attaches them to the release.
+
 ## Build and run
 
 Use stable Rust and the native tools for your platform. On Windows, install the MSVC C++ build tools and Windows SDK.
